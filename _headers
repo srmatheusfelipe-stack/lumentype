@@ -1,0 +1,5 @@
+# Cloudflare Pages: o navegador sempre confere se ha versao nova antes de usar
+# o que tem guardado. Assim, depois de subir uma atualizacao, todo mundo pega
+# a versao certa sem precisar limpar cache (arquivo igual = resposta 304, rapida).
+/*
+  Cache-Control: no-cache

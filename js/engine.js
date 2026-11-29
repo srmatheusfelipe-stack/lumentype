@@ -81,6 +81,7 @@
     }
 
     await Relogio.sincronizar();   // hora do servidor, nao a do PC
+    await carregarRetomada();      // F5 no meio da prova: continua de onde parou
     await sincronizarSala();
     montarEspera();
 
@@ -99,11 +100,45 @@
       })
       .subscribe();
 
-    // rede de seguranca: se o realtime falhar, confere a sala a cada 2.5s
+    // rede de seguranca: se o realtime falhar, confere a sala sozinho
+    // (2.5s esperando, 4s durante a prova — pega o "encerrar agora" do professor)
+    var ultimaConf = 0;
     setInterval(async function () {
-      if (jogoAtivo || jaFinalizou) return;
+      if (jaFinalizou) return;
+      if (!Relogio.ok()) await Relogio.sincronizar();
+      var agora = Date.now();
+      if (jogoAtivo && agora - ultimaConf < 4000) return;
+      ultimaConf = agora;
       await sincronizarSala();
     }, 2500);
+  }
+
+  // Se o aluno deu F5 / reabriu a aba, a linha dele no banco ja tem os pontos.
+  // Sem isto o jogo recomecava do zero e o proximo envio gravava 0 por cima.
+  var retomada = null;
+  async function carregarRetomada() {
+    if (!jogadorId) return;
+    var r = await db.from('jogadores').select('*').eq('id', jogadorId).maybeSingle();
+    if (r.error || !r.data) return;
+    var j = r.data;
+    if ((j.score || 0) > 0 || (j.segmentos || 0) > 0 || j.finished_at) retomada = j;
+  }
+
+  function aplicarRetomada() {
+    if (!retomada) return;
+    var j = retomada;
+    totScore = j.score || 0;
+    comboMax = j.combo_max || 0;
+    nSeg = j.segmentos || 0;
+    formFeitas = j.form_feitas || 0;
+    mcqOk = j.mcq_ok || 0;
+    mcqTot = j.mcq_tot || 0;
+    // caracteres: reconstroi a partir do PPM e da precisao ja gravados
+    var mins = Math.max(0.02, (Relogio.agora() - comecoEm) / 60000);
+    totChars = Math.round((j.wpm || 0) * 5 * mins);
+    var acc = Math.max(1, Number(j.accuracy) || 100);
+    totErrChars = Math.round(totChars * (100 / acc - 1));
+    ptr = nSeg; // continua a trilha, nao volta pro aquecimento
   }
 
   async function sincronizarSala() {
@@ -202,7 +237,9 @@
     // no solo o relogio so vale a partir do "JA!" (senao a contagem come tempo e suja o PPM)
     if (ehSolo) { comecoEm = Relogio.agora(); fimEm = comecoEm + dur * 1000; }
     jogoAtivo = true;
+    aplicarRetomada();
     elJogo.style.display = 'flex';
+    atualizarPainel();
     proximoSegmento();
     loopRelogio();
     elCaptura.focus();
@@ -212,7 +249,11 @@
     if (!jogoAtivo) return;
     var falta = fimEm - Relogio.agora();
     mostrarTimer(falta);
-    if (falta <= 0) { finalizar(); return; }
+    // Com o relogio acertado pelo servidor, todos zeram juntos.
+    // Se nao deu pra acertar, nao confia no relogio do PC: espera o professor
+    // (status 'fim', que chega pelo realtime/consulta) e so encerra sozinho
+    // 20s depois, como ultimo recurso.
+    if (falta <= 0 && (Relogio.ok() || falta <= -20000)) { finalizar(); return; }
     if (!ehSolo && Relogio.agora() - ultimoEnvio > 1200) enviarBanco(false);
     setTimeout(loopRelogio, 250);
   }
@@ -229,7 +270,7 @@
 
   function proximoSegmento() {
     if (!jogoAtivo) return;
-    if (ptr >= seq.length) {
+    while (ptr >= seq.length) {
       seq = seq.concat(shuffle(CONTENT.LISTA.slice(CONTENT.LOOP_FROM)));
     }
     seg = seq[ptr++];
@@ -441,12 +482,40 @@
     };
   }
 
-  async function enviarBanco(fim) {
-    if (ehSolo || !jogadorId) return;
+  // F5 / fechar a aba no meio da prova: manda os pontos na saida (keepalive
+  // deixa a requisicao terminar mesmo com a pagina indo embora).
+  window.addEventListener('pagehide', function () {
+    if (ehSolo || !jogadorId || !jogoAtivo) return;
+    try {
+      fetch(SUPABASE_URL + '/rest/v1/jogadores?id=eq.' + encodeURIComponent(jogadorId), {
+        method: 'PATCH', keepalive: true,
+        headers: {
+          apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + SUPABASE_ANON_KEY,
+          'Content-Type': 'application/json', Prefer: 'return=minimal'
+        },
+        body: JSON.stringify(metricas())
+      });
+    } catch (e) {}
+  });
+
+  // Envios em fila: um so por vez, na ordem. Assim um envio velho nunca chega
+  // depois do final e apaga os pontos finais.
+  var filaEnvio = Promise.resolve();
+  function enviarBanco(fim) {
+    if (ehSolo || !jogadorId) return Promise.resolve();
     ultimoEnvio = Relogio.agora();
     var d = metricas();
     if (fim) { d.progresso = 100; d.finished_at = new Date(Relogio.agora()).toISOString(); }
-    try { await db.from('jogadores').update(d).eq('id', jogadorId); } catch (e) {}
+    filaEnvio = filaEnvio.then(async function () {
+      for (var t = 0; t < (fim ? 3 : 1); t++) {   // o final tenta ate 3x
+        try {
+          var r = await db.from('jogadores').update(d).eq('id', jogadorId);
+          if (!r.error) return;
+        } catch (e) {}
+        await new Promise(function (ok) { setTimeout(ok, 600); });
+      }
+    });
+    return filaEnvio;
   }
 
   // =========================================================
@@ -465,7 +534,9 @@
 
     if (ehSolo) { montarFinalSolo(); return; }
 
-    await enviarBanco(true);
+    // Reabriu a aba depois de ja ter terminado: os pontos finais ja estao no
+    // banco, nao manda nada por cima.
+    if (!(retomada && retomada.finished_at && !totScore && !nSeg)) await enviarBanco(true);
     elFinal.style.display = 'flex';
     elFinal.className = 'telaFinal';
     elFinal.innerHTML = '<div class="fCarregando">Fechando a rodada...<br><small>olhe para a TV</small></div>';
@@ -475,7 +546,7 @@
       var lista = r.data || [];
       var pos = lista.findIndex(function (j) { return String(j.id) === String(jogadorId); }) + 1;
       montarFinal(lista, pos || lista.length);
-    }, 2200);
+    }, 3500);   // da tempo dos envios finais de todos chegarem
   }
 
   function premioDe(lista, id) {

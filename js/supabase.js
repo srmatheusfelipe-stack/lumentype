@@ -15,7 +15,7 @@ console.log("🚀 Supabase conectado com sucesso!");
 // para a hora do servidor do Supabase e todo mundo usa Relogio.agora().
 // ---------------------------------------------------------------
 const Relogio = (function () {
-  var offset = 0;
+  var offset = 0, sincronizado = false;
 
   async function amostra() {
     var t0 = Date.now();
@@ -42,13 +42,14 @@ const Relogio = (function () {
     as.sort(function (x, y) { return x.rtt - y.rtt; });
     var bons = as.slice(0, 3).map(function (a) { return a.off; }).sort(function (x, y) { return x - y; });
     offset = bons[Math.floor(bons.length / 2)];
+    sincronizado = true;
     console.log('Relogio: diferenca para o servidor = ' + Math.round(offset) + ' ms');
     return offset;
   }
 
   return {
-    pronto: null,
     sincronizar: sincronizar,
+    ok: function () { return sincronizado; },
     agora: function () { return Date.now() + offset; },
     offset: function () { return offset; }
   };

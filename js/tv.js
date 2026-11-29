@@ -104,6 +104,12 @@
 
   window.iniciarCompeticao = async function () {
     if (fase !== 'lobby') return;
+    // o horario de inicio sai da TV: ela PRECISA estar com a hora do servidor
+    if (!Relogio.ok()) await Relogio.sincronizar();
+    if (!Relogio.ok()) {
+      alert('Sem conexão com o servidor agora. Confira a internet da TV e clique em INICIAR de novo.');
+      return;
+    }
     var t0 = Relogio.agora() + 7000;
     var t1 = t0 + dur * 1000;
     await db.from('salas').update({
@@ -167,7 +173,7 @@
     if (fase === 'jogo' && falta <= 0 && !jaFechou) {
       jaFechou = true;
       db.from('salas').update({ status: 'fim' }).eq('id', salaId);
-      setTimeout(mostrarPodio, 1800);
+      setTimeout(mostrarPodio, 3500);   // espera os pontos finais dos alunos chegarem
     }
   }
 
@@ -310,7 +316,7 @@
     if (!confirm('Encerrar a rodada AGORA e mostrar o pódio?')) return;
     jaFechou = true;
     await db.from('salas').update({ status: 'fim', ends_at: new Date(Relogio.agora()).toISOString() }).eq('id', salaId);
-    setTimeout(mostrarPodio, 1200);
+    setTimeout(mostrarPodio, 3500);
   };
 
   // =========================================================
