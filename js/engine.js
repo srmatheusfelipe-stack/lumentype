@@ -75,11 +75,12 @@
     if (ehSolo) {
       elEspera.style.display = 'none';
       dur = SOLO_SEG;
-      comecoEm = Date.now(); fimEm = comecoEm + dur * 1000;
+      comecoEm = Relogio.agora(); fimEm = comecoEm + dur * 1000;
       iniciarContagem();
       return;
     }
 
+    await Relogio.sincronizar();   // hora do servidor, nao a do PC
     await sincronizarSala();
     montarEspera();
 
@@ -117,9 +118,9 @@
     if (s.duracao_seg) dur = s.duracao_seg;
 
     if (s.status === 'jogando' && !jogoAtivo && !jaFinalizou) {
-      comecoEm = s.started_at ? new Date(s.started_at).getTime() : Date.now();
+      comecoEm = s.started_at ? new Date(s.started_at).getTime() : Relogio.agora();
       fimEm = s.ends_at ? new Date(s.ends_at).getTime() : comecoEm + dur * 1000;
-      if (Date.now() >= fimEm) { finalizar(); return; }
+      if (Relogio.agora() >= fimEm) { finalizar(); return; }
       iniciarContagem();
     } else if (s.status === 'fim' && !jaFinalizou) {
       finalizar();
@@ -151,7 +152,7 @@
     elEspera.style.display = 'none';
 
     // refresh / entrada atrasada: a partida já rola -> entra direto, sem flash de contagem
-    if (!ehSolo && Date.now() - comecoEm > 1500) {
+    if (!ehSolo && Relogio.agora() - comecoEm > 1500) {
       contagemRodando = false;
       comecarJogo();
       return;
@@ -175,7 +176,7 @@
 
     var ultimoBip = -1;
     var tick = function () {
-      var falta = Math.ceil((comecoEm - Date.now()) / 1000);
+      var falta = Math.ceil((comecoEm - Relogio.agora()) / 1000);
       if (falta > 0) {
         elNum.textContent = falta;
         if (falta !== ultimoBip && falta <= 5) { ultimoBip = falta; SFX.tick(); }
@@ -199,7 +200,7 @@
   function comecarJogo() {
     if (jogoAtivo || jaFinalizou) return;
     // no solo o relogio so vale a partir do "JA!" (senao a contagem come tempo e suja o PPM)
-    if (ehSolo) { comecoEm = Date.now(); fimEm = comecoEm + dur * 1000; }
+    if (ehSolo) { comecoEm = Relogio.agora(); fimEm = comecoEm + dur * 1000; }
     jogoAtivo = true;
     elJogo.style.display = 'flex';
     proximoSegmento();
@@ -209,10 +210,10 @@
 
   function loopRelogio() {
     if (!jogoAtivo) return;
-    var falta = fimEm - Date.now();
+    var falta = fimEm - Relogio.agora();
     mostrarTimer(falta);
     if (falta <= 0) { finalizar(); return; }
-    if (!ehSolo && Date.now() - ultimoEnvio > 1200) enviarBanco(false);
+    if (!ehSolo && Relogio.agora() - ultimoEnvio > 1200) enviarBanco(false);
     setTimeout(loopRelogio, 250);
   }
 
@@ -235,7 +236,7 @@
     idxErro = new Set();
     elCaptura.value = '';
     ultimoLen = 0;
-    segIni = Date.now();
+    segIni = Relogio.agora();
 
     if (seg.t === 'mcq') montarMCQ();
     else montarTexto();
@@ -275,7 +276,7 @@
     elDica.style.display = 'none';
     elMCQ.style.display = 'block';
     elFaixa.textContent = 'PERGUNTA DE EXCEL';
-    mcqIni = Date.now();
+    mcqIni = Relogio.agora();
     mcqTravado = false;
 
     var letras = ['1', '2', '3', '4'];
@@ -297,7 +298,7 @@
     if (botoes[seg.c]) botoes[seg.c].classList.add('certo');
     if (!certo && botoes[i]) botoes[i].classList.add('errado');
 
-    var t = (Date.now() - mcqIni) / 1000;
+    var t = (Relogio.agora() - mcqIni) / 1000;
     var pts = 0;
     mcqTot++;
     if (certo) { mcqOk++; pts = 30 + (t < 3 ? 15 : t < 6 ? 8 : 0); comboAtual++; comboMax = Math.max(comboMax, comboAtual); SFX.acerto(); }
@@ -373,7 +374,7 @@
     var len = alvo.length;
     var erros = idxErro.size;
     var accSeg = Math.max(0, (len - erros) / len);
-    var mins = Math.max(0.02, (Date.now() - segIni) / 60000);
+    var mins = Math.max(0.02, (Relogio.agora() - segIni) / 60000);
     var ppmSeg = (len / 5) / mins;
     var mult = accSeg >= 0.98 ? 1.5 : accSeg >= 0.95 ? 1.3 : accSeg >= 0.90 ? 1.1 : 1;
     var flawless = erros === 0 ? 15 : 0;
@@ -389,13 +390,13 @@
     flutuarPontos(pts, erros === 0);
     SFX.acerto();
 
-    if (!ehSolo && Date.now() - ultimoEnvio > 800) enviarBanco(false);
+    if (!ehSolo && Relogio.agora() - ultimoEnvio > 800) enviarBanco(false);
     proximoSegmento();
   }
 
   var ultimoMult = 1;
   function atualizarPainel() {
-    var mins = Math.max(0.02, (Date.now() - comecoEm) / 60000);
+    var mins = Math.max(0.02, (Relogio.agora() - comecoEm) / 60000);
     var ppm = Math.round((totChars / 5) / mins);
     var prec = totChars + totErrChars > 0 ? Math.round(totChars / (totChars + totErrChars) * 100) : 100;
     var mult = comboMult();
@@ -429,10 +430,10 @@
   //  BANCO
   // =========================================================
   function metricas() {
-    var mins = Math.max(0.02, (Date.now() - comecoEm) / 60000);
+    var mins = Math.max(0.02, (Relogio.agora() - comecoEm) / 60000);
     var ppm = Math.round((totChars / 5) / mins);
     var prec = totChars + totErrChars > 0 ? +(totChars / (totChars + totErrChars) * 100).toFixed(2) : 100;
-    var prog = Math.min(100, Math.round((Date.now() - comecoEm) / (dur * 1000) * 100));
+    var prog = Math.min(100, Math.round((Relogio.agora() - comecoEm) / (dur * 1000) * 100));
     return {
       score: totScore, wpm: ppm, accuracy: prec, combo_max: comboMax,
       segmentos: nSeg, progresso: prog,
@@ -442,9 +443,9 @@
 
   async function enviarBanco(fim) {
     if (ehSolo || !jogadorId) return;
-    ultimoEnvio = Date.now();
+    ultimoEnvio = Relogio.agora();
     var d = metricas();
-    if (fim) { d.progresso = 100; d.finished_at = new Date().toISOString(); }
+    if (fim) { d.progresso = 100; d.finished_at = new Date(Relogio.agora()).toISOString(); }
     try { await db.from('jogadores').update(d).eq('id', jogadorId); } catch (e) {}
   }
 

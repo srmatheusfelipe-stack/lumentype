@@ -26,6 +26,7 @@
 
   // =========================================================
   async function boot() {
+    await Relogio.sincronizar();   // hora do servidor, nao a do PC
     var r = await db.from('salas').select('*').eq('id', salaId).single();
     if (r.error || !r.data) { $('codigo').textContent = '??????'; return; }
     aplicar(r.data);
@@ -103,7 +104,7 @@
 
   window.iniciarCompeticao = async function () {
     if (fase !== 'lobby') return;
-    var t0 = Date.now() + 7000;
+    var t0 = Relogio.agora() + 7000;
     var t1 = t0 + dur * 1000;
     await db.from('salas').update({
       status: 'jogando',
@@ -124,14 +125,14 @@
     var tp = $('timer'); if (tp) tp.style.display = 'inline-block';
 
     // TV recarregada no meio da partida: entra direto no ranking
-    if (Date.now() - comecoEm > 1500) { fase = 'jogo'; tick(); return; }
+    if (Relogio.agora() - comecoEm > 1500) { fase = 'jogo'; tick(); return; }
 
     fase = 'contagem';
     $('contagem').style.display = 'flex';
 
     var ultimoBip = -1;
     var tick2 = function () {
-      var falta = Math.ceil((comecoEm - Date.now()) / 1000);
+      var falta = Math.ceil((comecoEm - Relogio.agora()) / 1000);
       if (falta > 0) {
         $('numContagem').textContent = falta;
         if (falta !== ultimoBip && falta <= 5) { ultimoBip = falta; SFX.tick(); }
@@ -155,7 +156,7 @@
   var ultimoSegBip = -1;
   function loopRelogio() {
     if (fase !== 'jogo' && fase !== 'contagem') return;
-    var falta = fimEm - Date.now();
+    var falta = fimEm - Relogio.agora();
     var s = Math.max(0, Math.ceil(falta / 1000));
     var el = $('timer');
     if (el) {
@@ -308,7 +309,7 @@
     if (fase !== 'jogo' || jaFechou) return;
     if (!confirm('Encerrar a rodada AGORA e mostrar o pódio?')) return;
     jaFechou = true;
-    await db.from('salas').update({ status: 'fim', ends_at: new Date().toISOString() }).eq('id', salaId);
+    await db.from('salas').update({ status: 'fim', ends_at: new Date(Relogio.agora()).toISOString() }).eq('id', salaId);
     setTimeout(mostrarPodio, 1200);
   };
 
